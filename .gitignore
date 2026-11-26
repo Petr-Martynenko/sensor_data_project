@@ -1,0 +1,66 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.env
+.venv/
+env/
+venv/
+ENV/
+
+# Sensitive sensor data and archives (MAC-addresses, timestamps, measurements)
+automatically_collected_sensor_data/*
+!automatically_collected_sensor_data/.gitkeep
+
+manually_collected_sensor_data/*
+!manually_collected_sensor_data/.gitkeep
+
+summary_sensor_data/*
+!summary_sensor_data/.gitkeep
+
+reports_archive/*
+!reports_archive/.gitkeep
+
+dashboard_archive/*
+!dashboard_archive/.gitkeep
+
+# Generated output files
+interactive_sensor_data_dashboard.html
+*.html
+!*.template.html
+*.csv
+*.tsv
+*.log
+
+# Sensitive credentials & keys
+*.pem
+*.key
+*.token
+*.secret
+
+# IDE and OS files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*.swo

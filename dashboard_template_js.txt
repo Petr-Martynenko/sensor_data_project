@@ -1,0 +1,1027 @@
+;
+
+    let selectedSensorId = 'all';
+    currentChartMode = 'daily';
+    currentMetric = 'both';
+    currentZoomDays = null;
+
+    let tableFilteredRows = [];
+    let currentPage = 1;
+    let pageSize = 15;
+    let sortColumn = 'time';
+    let sortAsc = false;
+
+    // Стан для нижнього графіка (record_index)
+    let selectedIndexSensorId = 0;
+    let indexLineMode = 'all';
+
+    // Ініціалізація інтерфейсу
+    document.addEventListener('DOMContentLoaded', () => {
+      renderSensorCards();
+      populateDropdowns();
+      initTheme();
+      initChart();
+      initTable();
+      initIndexChart();
+      setupEventListeners();
+    });
+
+    function renderSensorCards() {
+      const container = document.getElementById('sensors-container');
+      container.innerHTML = '';
+
+      APP_DATA.sensors.forEach(s => {
+        const card = document.createElement('div');
+        card.className = `sensor-card ${String(selectedSensorId) === String(s.id) ? 'active' : ''}`;
+        card.id = `sensor-card-${s.id}`;
+        card.onclick = () => selectSensor(String(selectedSensorId) === String(s.id) ? 'all' : String(s.id));
+
+        let gapInfo = '';
+        if (s.time_gaps && s.time_gaps.length > 0) {
+          gapInfo = s.time_gaps.map(g => `<span class="gap-badge">⚠️ Пропуск часу: ${g.days} дн.</span>`).join(' ');
+          gapInfo = `<div style="margin-top: 6px;">${gapInfo}</div>`;
+        }
+
+        card.innerHTML = `
+          <div class="sensor-header">
+            <div>
+              <div class="sensor-mac">${s.mac}</div>
+              <div class="sensor-name">${s.folder}</div>
+            </div>
+            <span class="status-pill status-${s.status_key}">${s.status_text}</span>
+          </div>
+          <div class="sensor-metrics">
+            <div class="sm-item">
+              <div class="sm-label">Записів:</div>
+              <div class="sm-val">${s.count.toLocaleString()}</div>
+            </div>
+            <div class="sm-item">
+              <div class="sm-label">Індекси (record_index):</div>
+              <div class="sm-val" style="font-size: 12px; font-family: monospace;">#${s.idx_min} ... #${s.idx_max}</div>
+            </div>
+            <div class="sm-item">
+              <div class="sm-label">Температура:</div>
+              <div class="sm-val" style="color: var(--accent-temp);">${s.t_min}° ... ${s.t_max}°C (сер. ${s.t_avg}°)</div>
+            </div>
+            <div class="sm-item">
+              <div class="sm-label">Вологість:</div>
+              <div class="sm-val" style="color: var(--accent-hum);">${s.h_min}% ... ${s.h_max}% (сер. ${s.h_avg}%)</div>
+            </div>
+          </div>
+          <div class="sensor-note">
+            ⚠️ ${s.status_note}
+            ${gapInfo}
+            <div style="opacity: 0.7; margin-top: 4px;">Файл: ${s.file} • Синхронізація: ${s.last_saved}</div>
+          </div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    function populateDropdowns() {
+      const chartSelect = document.getElementById('chart-sensor-select');
+      const tableSelect = document.getElementById('table-sensor-select');
+      const idxSelect = document.getElementById('idx-sensor-select');
+
+      APP_DATA.sensors.forEach(s => {
+        const opt1 = document.createElement('option');
+        opt1.value = String(s.id);
+        const gapTxt = (s.time_gaps && s.time_gaps.length > 0) ? ` [⚠️ є розрив у часі]` : '';
+        opt1.textContent = `${s.mac} (${s.folder})${gapTxt}`;
+        chartSelect.appendChild(opt1);
+
+        const opt2 = document.createElement('option');
+        opt2.value = String(s.id);
+        opt2.textContent = `${s.mac} (${s.folder})`;
+        tableSelect.appendChild(opt2);
+
+        const opt3 = document.createElement('option');
+        opt3.value = s.id;
+        const gapIdxTxt = (s.gaps && s.gaps.length > 0) ? ` [⚠️ є пропуски]` : '';
+        opt3.textContent = `${s.mac} (Індекси: #${s.idx_min}–#${s.idx_max})${gapIdxTxt}`;
+        idxSelect.appendChild(opt3);
+      });
+
+      if (APP_DATA.sensors.length > 0) {
+        selectedIndexSensorId = APP_DATA.sensors[0].id;
+        idxSelect.value = selectedIndexSensorId;
+      }
+      chartSelect.value = selectedSensorId;
+    }
+
+    function selectSensor(id) {
+      selectedSensorId = id;
+      document.querySelectorAll('.sensor-card').forEach(c => c.classList.remove('active'));
+      if (id !== 'all') {
+        const el = document.getElementById(`sensor-card-${id}`);
+        if (el) el.classList.add('active');
+        selectedIndexSensorId = Number(id);
+        const idxSelect = document.getElementById('idx-sensor-select');
+        if (idxSelect) idxSelect.value = id;
+        drawIndexChart();
+      }
+      document.getElementById('chart-sensor-select').value = id;
+      document.getElementById('table-sensor-select').value = id;
+      currentZoomDays = null;
+      drawChart();
+      filterTable();
+    }
+
+    // Керування темою оформлення
+    function initTheme() {
+      const btn = document.getElementById('btn-theme');
+      const savedTheme = localStorage.getItem('sensor_dashboard_theme') || 'dark';
+      document.documentElement.setAttribute('data-theme', savedTheme);
+
+      btn.addEventListener('click', () => {
+        const current = document.documentElement.getAttribute('data-theme') || 'dark';
+        const next = current === 'dark' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', next);
+        localStorage.setItem('sensor_dashboard_theme', next);
+        drawChart();
+        drawIndexChart();
+      });
+    }
+
+    // ==========================================
+    // ВЕРХНІЙ ГРАФІК: ЧАСОВИЙ РЯД (З ТОЧНОЮ ЧАСОВОЮ ШКАЛОЮ)
+    // ==========================================
+    const canvas = document.getElementById('mainChart');
+    const ctx = canvas.getContext('2d');
+    const tooltip = document.getElementById('chartTooltip');
+    let chartPoints = [];
+
+    function initChart() {
+      window.addEventListener('resize', () => {
+        resizeCanvas(canvas, ctx);
+        drawChart();
+        resizeCanvas(idxCanvas, idxCtx);
+        drawIndexChart();
+      });
+      resizeCanvas(canvas, ctx);
+      drawChart();
+      setupChartInteractions();
+    }
+
+    function resizeCanvas(c, context) {
+      const rect = c.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      c.width = rect.width * dpr;
+      c.height = rect.height * dpr;
+      context.resetTransform && context.resetTransform();
+      context.scale(dpr, dpr);
+    }
+
+    function drawChart() {
+      const rect = canvas.getBoundingClientRect();
+      const w = rect.width;
+      const h = rect.height;
+      if (!w || !h) return;
+
+      ctx.clearRect(0, 0, w, h);
+
+      // Визначаємо набір датчиків для відображення
+      let activeSensorIds = [];
+      if (selectedSensorId === 'all') {
+        activeSensorIds = APP_DATA.sensors.map(s => s.id);
+      } else {
+        activeSensorIds = [Number(selectedSensorId)];
+      }
+
+      // Збираємо точки
+      let rawPoints = [];
+      if (currentChartMode === 'daily') {
+        // Добові точки
+        activeSensorIds.forEach(sId => {
+          const days = APP_DATA.daily[sId] || [];
+          days.forEach(d => {
+            const tMs = new Date(d[0].replace(' ', 'T')).getTime();
+            rawPoints.push({
+              timeMs: tMs,
+              label: d[0],
+              sensorId: sId,
+              t_min: d[2],
+              t_max: d[3],
+              t_avg: d[4],
+              h_min: d[5],
+              h_max: d[6],
+              h_avg: d[7]
+            });
+          });
+        });
+      } else {
+        // Погодинні точки
+        const rows = APP_DATA.rows.filter(r => activeSensorIds.includes(r[0]));
+        const step = Math.max(1, Math.floor(rows.length / 1200));
+        for (let i = 0; i < rows.length; i += step) {
+          const r = rows[i];
+          const tMs = new Date(r[2].replace(' ', 'T')).getTime();
+          rawPoints.push({
+            timeMs: tMs,
+            label: r[2],
+            sensorId: r[0],
+            t_min: r[3],
+            t_max: r[4],
+            t_avg: +((r[3] + r[4]) / 2).toFixed(1),
+            h_min: r[5],
+            h_max: r[6],
+            h_avg: +((r[5] + r[6]) / 2).toFixed(1)
+          });
+        }
+      }
+
+      // Сортуємо точки за часом
+      rawPoints.sort((a, b) => a.timeMs - b.timeMs);
+
+      // Оновлюємо інформаційний рядок
+      const infoBox = document.getElementById('time-chart-info');
+      let identifiedGaps = [];
+
+      if (!rawPoints.length) {
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '14px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('Немає даних для обраних умов', w / 2, h / 2);
+        infoBox.innerHTML = 'Дані відсутні.';
+        return;
+      }
+
+      let minTimeMs = rawPoints[0].timeMs;
+      let maxTimeMs = rawPoints[rawPoints.length - 1].timeMs;
+
+      // Застосовуємо фільтр зуму
+      if (currentZoomDays) {
+        minTimeMs = maxTimeMs - currentZoomDays * 86400 * 1000;
+        rawPoints = rawPoints.filter(p => p.timeMs >= minTimeMs);
+        if (!rawPoints.length) {
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = '14px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('Немає вимірів за вибраний період', w / 2, h / 2);
+          return;
+        }
+        minTimeMs = Math.min(minTimeMs, rawPoints[0].timeMs);
+      }
+
+      const timeSpanMs = maxTimeMs - minTimeMs || 1;
+
+      // Визначаємо часові розриви (gap), коли проміжок перевищує 36 годин
+      for (let i = 1; i < rawPoints.length; i++) {
+        const diffMs = rawPoints[i].timeMs - rawPoints[i - 1].timeMs;
+        if (diffMs > 36 * 3600 * 1000) {
+          const daysGap = +(diffMs / (86400 * 1000)).toFixed(1);
+          identifiedGaps.push({
+            startMs: rawPoints[i - 1].timeMs,
+            endMs: rawPoints[i].timeMs,
+            startDate: rawPoints[i - 1].label.split(' ')[0],
+            endDate: rawPoints[i].label.split(' ')[0],
+            days: daysGap
+          });
+        }
+      }
+
+      // Формуємо текст інформаційного блоку
+      let infoHtml = `<b>Період на графіку:</b> ${rawPoints[0].label} ... ${rawPoints[rawPoints.length - 1].label} &nbsp;|&nbsp; <b>Точок:</b> ${rawPoints.length.toLocaleString()}`;
+      if (identifiedGaps.length > 0) {
+        infoHtml += `<div style="margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--card-border); color: #f87171;">`;
+        identifiedGaps.forEach((g, gIdx) => {
+          infoHtml += `<div>⚠️ <b>Часовий розрив #${gIdx + 1}:</b> відсутні виміри протягом <b>${g.days} днів</b> (з ${g.startDate} по ${g.endDate}). На графіку цей проміжок відображається точним порожнім інтервалом без з'єднання лінією.</div>`;
+        });
+        infoHtml += `</div>`;
+      } else {
+        infoHtml += `<div style="margin-top: 4px; color: var(--success);">✓ Пропусків часу на вибраному проміжку не виявлено (неперервний ряд).</div>`;
+      }
+      infoBox.innerHTML = infoHtml;
+
+      const padLeft = 50;
+      const padRight = 50;
+      const padTop = 30;
+      const padBottom = 45;
+      const chartW = w - padLeft - padRight;
+      const chartH = h - padTop - padBottom;
+
+      let minT = Math.min(...rawPoints.map(s => s.t_min));
+      let maxT = Math.max(...rawPoints.map(s => s.t_max));
+      let minH = Math.min(...rawPoints.map(s => s.h_min));
+      let maxH = Math.max(...rawPoints.map(s => s.h_max));
+
+      minT = Math.floor(minT - 2);
+      maxT = Math.ceil(maxT + 2);
+      minH = Math.max(0, Math.floor(minH - 5));
+      maxH = Math.min(100, Math.ceil(maxH + 5));
+
+      const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
+      const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
+      const textCol = isDark ? '#94a3b8' : '#64748b';
+
+      // 1. Сітка та підписи осей Y
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = gridColor;
+      ctx.fillStyle = textCol;
+      ctx.font = '11px sans-serif';
+      ctx.textAlign = 'right';
+
+      const gridSteps = 5;
+      for (let i = 0; i <= gridSteps; i++) {
+        const y = padTop + (chartH / gridSteps) * i;
+        ctx.beginPath();
+        ctx.moveTo(padLeft, y);
+        ctx.lineTo(w - padRight, y);
+        ctx.stroke();
+
+        if (currentMetric !== 'hum') {
+          const tVal = (maxT - ((maxT - minT) / gridSteps) * i).toFixed(0);
+          ctx.fillStyle = '#f97316';
+          ctx.textAlign = 'right';
+          ctx.fillText(`${tVal}°`, padLeft - 8, y + 4);
+        }
+
+        if (currentMetric !== 'temp') {
+          const hVal = (maxH - ((maxH - minH) / gridSteps) * i).toFixed(0);
+          ctx.fillStyle = '#06b6d4';
+          ctx.textAlign = 'left';
+          ctx.fillText(`${hVal}%`, w - padRight + 8, y + 4);
+        }
+      }
+
+      // 2. Рівномірні календарні мітки осі X (по реальному часу)
+      ctx.fillStyle = textCol;
+      ctx.textAlign = 'center';
+      const xTicksCount = 7;
+      for (let k = 0; k < xTicksCount; k++) {
+        const curMs = minTimeMs + (timeSpanMs / (xTicksCount - 1)) * k;
+        const xPos = padLeft + chartW * ((curMs - minTimeMs) / timeSpanMs);
+
+        // Вертикальна лінія сітки
+        ctx.strokeStyle = gridColor;
+        ctx.beginPath();
+        ctx.moveTo(xPos, padTop);
+        ctx.lineTo(xPos, padTop + chartH);
+        ctx.stroke();
+
+        const dObj = new Date(curMs);
+        const dayStr = String(dObj.getDate()).padStart(2, '0');
+        const monthStr = String(dObj.getMonth() + 1).padStart(2, '0');
+        const yearStr = dObj.getFullYear();
+        let tickLabel = `${dayStr}.${monthStr}`;
+        if (timeSpanMs > 365 * 86400 * 1000) {
+          tickLabel += `.${yearStr}`;
+        }
+        ctx.fillText(tickLabel, xPos, h - padBottom + 18);
+      }
+
+      // 3. Підсвічування ділянок часових пропусків (Gaps shading)
+      identifiedGaps.forEach(g => {
+        const xStart = padLeft + chartW * ((g.startMs - minTimeMs) / timeSpanMs);
+        const xEnd = padLeft + chartW * ((g.endMs - minTimeMs) / timeSpanMs);
+        const gapW = Math.max(2, xEnd - xStart);
+
+        // Червонувате затінення
+        ctx.fillStyle = isDark ? 'rgba(239, 68, 68, 0.12)' : 'rgba(239, 68, 68, 0.08)';
+        ctx.fillRect(xStart, padTop, gapW, chartH);
+
+        // Штрихові межі
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(xStart, padTop);
+        ctx.lineTo(xStart, padTop + chartH);
+        ctx.moveTo(xEnd, padTop);
+        ctx.lineTo(xEnd, padTop + chartH);
+        ctx.stroke();
+        ctx.restore();
+
+        // Підпис розриву
+        if (gapW > 55) {
+          ctx.fillStyle = '#ef4444';
+          ctx.font = '11px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(`⚠️ Пропуск: ${g.days} дн.`, xStart + gapW / 2, padTop + chartH / 2);
+        }
+      });
+
+      // 4. Розрахунок координат точок за ТОЧНИМ часовим масштабом
+      chartPoints = [];
+      const segments = [];
+      let currentSeg = [];
+
+      for (let i = 0; i < rawPoints.length; i++) {
+        const item = rawPoints[i];
+        const x = padLeft + chartW * ((item.timeMs - minTimeMs) / timeSpanMs);
+        const yT = padTop + chartH * (1 - (item.t_avg - minT) / (maxT - minT));
+        const yH = padTop + chartH * (1 - (item.h_avg - minH) / (maxH - minH));
+
+        const pt = { x, yT, yH, data: item };
+        chartPoints.push(pt);
+
+        // Якщо часовий розрив > 36 годин — розриваємо лінію в новий сегмент
+        if (i > 0 && item.timeMs - rawPoints[i - 1].timeMs > 36 * 3600 * 1000) {
+          if (currentSeg.length) segments.push(currentSeg);
+          currentSeg = [pt];
+        } else {
+          currentSeg.push(pt);
+        }
+      }
+      if (currentSeg.length) segments.push(currentSeg);
+
+      // 5. Відмальовування ліній температури та вологості по сегментах (без з'єднання пропусків)
+      segments.forEach(seg => {
+        if (!seg.length) return;
+
+        // Температура
+        if (currentMetric !== 'hum') {
+          ctx.beginPath();
+          for (let i = 0; i < seg.length; i++) {
+            if (i === 0) ctx.moveTo(seg[i].x, seg[i].yT);
+            else ctx.lineTo(seg[i].x, seg[i].yT);
+          }
+          ctx.strokeStyle = '#f97316';
+          ctx.lineWidth = 2.5;
+          ctx.stroke();
+
+          if (seg.length <= 40) {
+            ctx.fillStyle = '#f97316';
+            seg.forEach(pt => {
+              ctx.beginPath();
+              ctx.arc(pt.x, pt.yT, 3, 0, Math.PI * 2);
+              ctx.fill();
+            });
+          }
+        }
+
+        // Вологість
+        if (currentMetric !== 'temp') {
+          ctx.beginPath();
+          for (let i = 0; i < seg.length; i++) {
+            if (i === 0) ctx.moveTo(seg[i].x, seg[i].yH);
+            else ctx.lineTo(seg[i].x, seg[i].yH);
+          }
+          ctx.strokeStyle = '#06b6d4';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          if (seg.length <= 40) {
+            ctx.fillStyle = '#06b6d4';
+            seg.forEach(pt => {
+              ctx.beginPath();
+              ctx.arc(pt.x, pt.yH, 3, 0, Math.PI * 2);
+              ctx.fill();
+            });
+          }
+        }
+      });
+    }
+
+    function setupChartInteractions() {
+      canvas.addEventListener('mousemove', (e) => {
+        if (!chartPoints.length) return;
+        const rect = canvas.getBoundingClientRect();
+        const mouseX = e.clientX - rect.left;
+
+        let closest = null;
+        let minDist = Infinity;
+        for (let pt of chartPoints) {
+          const dist = Math.abs(pt.x - mouseX);
+          if (dist < minDist) {
+            minDist = dist;
+            closest = pt;
+          }
+        }
+
+        if (closest && minDist < 35) {
+          tooltip.style.display = 'block';
+          tooltip.style.left = `${Math.min(rect.width - 220, Math.max(10, closest.x - 70))}px`;
+          tooltip.style.top = `${Math.max(10, (currentMetric === 'hum' ? closest.yH : closest.yT) - 75)}px`;
+
+          const d = closest.data;
+          const s = APP_DATA.sensors[d.sensorId];
+          tooltip.innerHTML = `
+            <div style="font-weight: 700; margin-bottom: 2px; color: var(--primary);">${d.label}</div>
+            <div style="font-size: 11px; color: var(--text-muted); margin-bottom: 4px;">${s ? s.mac : ''}</div>
+            <div>🌡️ Температура: <b>${d.t_avg}°C</b> <span style="opacity:0.7;">(min ${d.t_min}° / max ${d.t_max}°)</span></div>
+            <div>💧 Вологість: <b>${d.h_avg}%</b> <span style="opacity:0.7;">(min ${d.h_min}% / max ${d.h_max}%)</span></div>
+          `;
+        } else {
+          tooltip.style.display = 'none';
+        }
+      });
+
+      canvas.addEventListener('mouseleave', () => {
+        tooltip.style.display = 'none';
+      });
+    }
+
+    // ТАБЛИЦЯ ДАНИХ
+    function initTable() {
+      filterTable();
+      setupTableSorting();
+    }
+
+    function filterTable() {
+      const query = document.getElementById('table-search').value.toLowerCase().trim();
+      const sensorFilter = document.getElementById('table-sensor-select').value;
+
+      tableFilteredRows = APP_DATA.rows.filter(r => {
+        const sensorIdx = r[0];
+        if (sensorFilter !== 'all' && sensorIdx !== Number(sensorFilter)) return false;
+
+        if (query) {
+          const sensorMeta = APP_DATA.sensors[sensorIdx];
+          const matches = (
+            (sensorMeta && sensorMeta.mac.toLowerCase().includes(query)) ||
+            String(r[1]).includes(query) || // record_index
+            r[2].toLowerCase().includes(query) || // record_hour
+            r[7].toLowerCase().includes(query) || // datetime_saved
+            String(r[3]).includes(query) ||
+            String(r[4]).includes(query) ||
+            String(r[5]).includes(query) ||
+            String(r[6]).includes(query)
+          );
+          if (!matches) return false;
+        }
+        return true;
+      });
+
+      sortFilteredTable();
+      currentPage = 1;
+      renderTablePage();
+    }
+
+    function sortFilteredTable() {
+      tableFilteredRows.sort((a, b) => {
+        let valA, valB;
+        switch (sortColumn) {
+          case 'index':
+            valA = a[1];
+            valB = b[1];
+            break;
+          case 'sensor':
+            valA = APP_DATA.sensors[a[0]].mac;
+            valB = APP_DATA.sensors[b[0]].mac;
+            break;
+          case 'time':
+            valA = a[2];
+            valB = b[2];
+            break;
+          case 't_min':
+            valA = a[3];
+            valB = b[3];
+            break;
+          case 't_max':
+            valA = a[4];
+            valB = b[4];
+            break;
+          case 'h_min':
+            valA = a[5];
+            valB = b[5];
+            break;
+          case 'h_max':
+            valA = a[6];
+            valB = b[6];
+            break;
+          case 'saved':
+            valA = a[7];
+            valB = b[7];
+            break;
+          default:
+            valA = a[2];
+            valB = b[2];
+        }
+        if (valA < valB) return sortAsc ? -1 : 1;
+        if (valA > valB) return sortAsc ? 1 : -1;
+        return 0;
+      });
+    }
+
+    function renderTablePage() {
+      const tbody = document.getElementById('tableBody');
+      tbody.innerHTML = '';
+
+      const total = tableFilteredRows.length;
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+      if (currentPage > totalPages) currentPage = totalPages;
+
+      const start = (currentPage - 1) * pageSize;
+      const end = Math.min(start + pageSize, total);
+      const pageRows = tableFilteredRows.slice(start, end);
+
+      if (pageRows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" style="text-align: center; padding: 24px; color: var(--text-muted);">Записів не знайдено</td></tr>`;
+      } else {
+        pageRows.forEach(r => {
+          const s = APP_DATA.sensors[r[0]];
+          const tr = document.createElement('tr');
+          tr.innerHTML = `
+            <td style="font-family: monospace; font-weight: 600; color: var(--primary);">#${r[1]}</td>
+            <td>
+              <b>${s.mac}</b>
+              <div style="font-size: 11px; color: var(--text-muted);">${s.folder}</div>
+            </td>
+            <td style="font-family: monospace;">${r[2]}</td>
+            <td><span class="badge-pill badge-temp">${r[3]}°C</span></td>
+            <td><span class="badge-pill badge-temp">${r[4]}°C</span></td>
+            <td><span class="badge-pill badge-hum">${r[5]}%</span></td>
+            <td><span class="badge-pill badge-hum">${r[6]}%</span></td>
+            <td style="font-size: 11px; color: var(--text-muted); font-family: monospace;">${r[7]}</td>
+          `;
+          tbody.appendChild(tr);
+        });
+      }
+
+      document.getElementById('pagination-info').textContent = `Показано ${total ? start + 1 : 0}–${end} із ${total.toLocaleString()} записів`;
+      document.getElementById('page-indicator').textContent = `${currentPage} / ${totalPages}`;
+      document.getElementById('btn-prev').disabled = (currentPage === 1);
+      document.getElementById('btn-first').disabled = (currentPage === 1);
+      document.getElementById('btn-next').disabled = (currentPage === totalPages);
+      document.getElementById('btn-last').disabled = (currentPage === totalPages);
+    }
+
+    function setupTableSorting() {
+      document.querySelectorAll('#dataTable th').forEach(th => {
+        th.addEventListener('click', () => {
+          const col = th.getAttribute('data-col');
+          if (sortColumn === col) {
+            sortAsc = !sortAsc;
+          } else {
+            sortColumn = col;
+            sortAsc = true;
+          }
+          sortFilteredTable();
+          renderTablePage();
+        });
+      });
+    }
+
+    // ==========================================
+    // НИЖНІЙ ГРАФІК: ТЕМПЕРАТУРА ВІД RECORD_INDEX
+    // ==========================================
+    const idxCanvas = document.getElementById('indexChart');
+    const idxCtx = idxCanvas.getContext('2d');
+    const idxTooltip = document.getElementById('indexTooltip');
+    let idxChartPoints = [];
+
+    function initIndexChart() {
+      resizeCanvas(idxCanvas, idxCtx);
+      drawIndexChart();
+      setupIndexChartInteractions();
+
+      document.getElementById('idx-sensor-select').addEventListener('change', (e) => {
+        selectedIndexSensorId = Number(e.target.value);
+        drawIndexChart();
+      });
+
+      document.getElementById('idx-line-mode').addEventListener('change', (e) => {
+        indexLineMode = e.target.value;
+        drawIndexChart();
+      });
+    }
+
+    function drawIndexChart() {
+      const rect = idxCanvas.getBoundingClientRect();
+      const w = rect.width;
+      const h = rect.height;
+      if (!w || !h) return;
+
+      idxCtx.clearRect(0, 0, w, h);
+
+      const sMeta = APP_DATA.sensors[selectedIndexSensorId];
+      const rawSeries = APP_DATA.index_series[selectedIndexSensorId] || [];
+
+      // Оновлюємо інформаційну панель
+      const infoBox = document.getElementById('idx-sensor-info');
+      if (sMeta) {
+        let gapHtml = '';
+        if (sMeta.gaps && sMeta.gaps.length > 0) {
+          gapHtml = '<div style="margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--card-border); color: #f87171;">';
+          sMeta.gaps.forEach((g, gIdx) => {
+            gapHtml += `<div>⚠️ <b>Пропуск #${gIdx + 1}:</b> відсутні <b>${g.missing_count.toLocaleString()}</b> записів між індексами <b>#${g.from_idx}</b> (${g.from_time}) та <b>#${g.to_idx}</b> (${g.to_time}).</div>`;
+          });
+          gapHtml += '</div>';
+        } else {
+          gapHtml = '<div style="margin-top: 4px; color: var(--success);">✓ Пропусків у нумерації записів немає (лінія безперервна).</div>';
+        }
+
+        infoBox.innerHTML = `
+          <div>
+            <b>Датчик:</b> <span style="color: var(--primary); font-family: monospace;">${sMeta.mac}</span> (${sMeta.folder}) &nbsp;|&nbsp;
+            <b>Унікальних записів:</b> <b>${sMeta.idx_count.toLocaleString()}</b> &nbsp;|&nbsp;
+            <b>Числовий діапазон індексів:</b> <span style="font-family: monospace; font-weight: 600;">#${sMeta.idx_min} ... #${sMeta.idx_max}</span> (${sMeta.idx_max - sMeta.idx_min + 1} очікувано) &nbsp;|&nbsp;
+            <b>Період вимірів:</b> ${sMeta.first_record} ... ${sMeta.last_record}
+          </div>
+          ${gapHtml}
+        `;
+      }
+
+      if (!rawSeries.length) {
+        idxCtx.fillStyle = '#94a3b8';
+        idxCtx.font = '14px sans-serif';
+        idxCtx.textAlign = 'center';
+        idxCtx.fillText('Немає даних record_index для обраного датчика', w / 2, h / 2);
+        return;
+      }
+
+      const padLeft = 55;
+      const padRight = 35;
+      const padTop = 30;
+      const padBottom = 45;
+      const chartW = w - padLeft - padRight;
+      const chartH = h - padTop - padBottom;
+
+      const minIdx = sMeta.idx_min;
+      const maxIdx = sMeta.idx_max;
+      const idxSpan = maxIdx - minIdx || 1;
+
+      let minT = Math.min(...rawSeries.map(s => s[1]));
+      let maxT = Math.max(...rawSeries.map(s => s[2]));
+      minT = Math.floor(minT - 2);
+      maxT = Math.ceil(maxT + 2);
+
+      const isDark = document.documentElement.getAttribute('data-theme') !== 'light';
+      const gridColor = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)';
+      const textCol = isDark ? '#94a3b8' : '#64748b';
+
+      // 1. Сітка та мітки температури (вісь Y)
+      idxCtx.lineWidth = 1;
+      idxCtx.strokeStyle = gridColor;
+      idxCtx.fillStyle = textCol;
+      idxCtx.font = '11px sans-serif';
+      idxCtx.textAlign = 'right';
+
+      const gridSteps = 5;
+      for (let i = 0; i <= gridSteps; i++) {
+        const y = padTop + (chartH / gridSteps) * i;
+        idxCtx.beginPath();
+        idxCtx.moveTo(padLeft, y);
+        idxCtx.lineTo(w - padRight, y);
+        idxCtx.stroke();
+
+        const tVal = (maxT - ((maxT - minT) / gridSteps) * i).toFixed(0);
+        idxCtx.fillStyle = '#f97316';
+        idxCtx.fillText(`${tVal}°C`, padLeft - 8, y + 4);
+      }
+
+      // 2. Вісь X: Рівномірні числові мітки по шкалі record_index
+      idxCtx.fillStyle = textCol;
+      idxCtx.textAlign = 'center';
+      const xTicksCount = 7;
+      for (let k = 0; k < xTicksCount; k++) {
+        const val = Math.round(minIdx + (idxSpan / (xTicksCount - 1)) * k);
+        const xPos = padLeft + chartW * ((val - minIdx) / idxSpan);
+
+        idxCtx.strokeStyle = gridColor;
+        idxCtx.beginPath();
+        idxCtx.moveTo(xPos, padTop);
+        idxCtx.lineTo(xPos, padTop + chartH);
+        idxCtx.stroke();
+
+        idxCtx.fillText(`#${val}`, xPos, h - padBottom + 18);
+      }
+
+      // 3. Підсвічування ділянок пропусків (Gaps shading)
+      if (sMeta.gaps && sMeta.gaps.length > 0) {
+        sMeta.gaps.forEach(g => {
+          const xStart = padLeft + chartW * ((g.from_idx - minIdx) / idxSpan);
+          const xEnd = padLeft + chartW * ((g.to_idx - minIdx) / idxSpan);
+          const gapW = Math.max(2, xEnd - xStart);
+
+          idxCtx.fillStyle = isDark ? 'rgba(239, 68, 68, 0.12)' : 'rgba(239, 68, 68, 0.08)';
+          idxCtx.fillRect(xStart, padTop, gapW, chartH);
+
+          idxCtx.save();
+          idxCtx.setLineDash([4, 4]);
+          idxCtx.strokeStyle = 'rgba(239, 68, 68, 0.4)';
+          idxCtx.lineWidth = 1;
+          idxCtx.beginPath();
+          idxCtx.moveTo(xStart, padTop);
+          idxCtx.lineTo(xStart, padTop + chartH);
+          idxCtx.moveTo(xEnd, padTop);
+          idxCtx.lineTo(xEnd, padTop + chartH);
+          idxCtx.stroke();
+          idxCtx.restore();
+
+          if (gapW > 50) {
+            idxCtx.fillStyle = '#ef4444';
+            idxCtx.font = '11px sans-serif';
+            idxCtx.textAlign = 'center';
+            idxCtx.fillText(`⚠️ Пропуск: ${g.missing_count} зап.`, xStart + gapW / 2, padTop + chartH / 2);
+          }
+        });
+      }
+
+      // 4. Розрахунок координат точок за ТОЧНИМ числовим масштабом record_index
+      idxChartPoints = [];
+      const segments = [];
+      let currentSegment = [];
+
+      for (let i = 0; i < rawSeries.length; i++) {
+        const r = rawSeries[i];
+        const indexVal = r[0];
+        const tMin = r[1];
+        const tMax = r[2];
+        const tAvg = r[3];
+        const timeStr = r[4];
+
+        const x = padLeft + chartW * ((indexVal - minIdx) / idxSpan);
+        const yAvg = padTop + chartH * (1 - (tAvg - minT) / (maxT - minT));
+        const yMin = padTop + chartH * (1 - (tMin - minT) / (maxT - minT));
+        const yMax = padTop + chartH * (1 - (tMax - minT) / (maxT - minT));
+
+        const pt = {
+          x,
+          yAvg,
+          yMin,
+          yMax,
+          data: {
+            index: indexVal,
+            t_min: tMin,
+            t_max: tMax,
+            t_avg: tAvg,
+            time: timeStr
+          }
+        };
+
+        idxChartPoints.push(pt);
+
+        if (i > 0 && indexVal - rawSeries[i - 1][0] > 1) {
+          if (currentSegment.length) segments.push(currentSegment);
+          currentSegment = [pt];
+        } else {
+          currentSegment.push(pt);
+        }
+      }
+      if (currentSegment.length) segments.push(currentSegment);
+
+      // 5. Відмальовування неперервних сегментів
+      segments.forEach(seg => {
+        if (!seg.length) return;
+
+        if (indexLineMode === 'all') {
+          idxCtx.beginPath();
+          for (let i = 0; i < seg.length; i++) {
+            if (i === 0) idxCtx.moveTo(seg[i].x, seg[i].yMax);
+            else idxCtx.lineTo(seg[i].x, seg[i].yMax);
+          }
+          for (let i = seg.length - 1; i >= 0; i--) {
+            idxCtx.lineTo(seg[i].x, seg[i].yMin);
+          }
+          idxCtx.closePath();
+          idxCtx.fillStyle = 'rgba(249, 115, 22, 0.12)';
+          idxCtx.fill();
+        }
+
+        if (indexLineMode === 'all' || indexLineMode === 'minmax') {
+          idxCtx.beginPath();
+          for (let i = 0; i < seg.length; i++) {
+            if (i === 0) idxCtx.moveTo(seg[i].x, seg[i].yMin);
+            else idxCtx.lineTo(seg[i].x, seg[i].yMin);
+          }
+          idxCtx.strokeStyle = '#38bdf8';
+          idxCtx.lineWidth = 1.5;
+          idxCtx.stroke();
+        }
+
+        if (indexLineMode === 'all' || indexLineMode === 'minmax') {
+          idxCtx.beginPath();
+          for (let i = 0; i < seg.length; i++) {
+            if (i === 0) idxCtx.moveTo(seg[i].x, seg[i].yMax);
+            else idxCtx.lineTo(seg[i].x, seg[i].yMax);
+          }
+          idxCtx.strokeStyle = '#ef4444';
+          idxCtx.lineWidth = 1.5;
+          idxCtx.stroke();
+        }
+
+        if (indexLineMode === 'all' || indexLineMode === 'avg') {
+          idxCtx.beginPath();
+          for (let i = 0; i < seg.length; i++) {
+            if (i === 0) idxCtx.moveTo(seg[i].x, seg[i].yAvg);
+            else idxCtx.lineTo(seg[i].x, seg[i].yAvg);
+          }
+          idxCtx.strokeStyle = '#f97316';
+          idxCtx.lineWidth = 2.5;
+          idxCtx.stroke();
+        }
+      });
+    }
+
+    function setupIndexChartInteractions() {
+      idxCanvas.addEventListener('mousemove', (e) => {
+        if (!idxChartPoints.length) return;
+        const rect = idxCanvas.getBoundingClientRect();
+        const mouseX = e.clientX - rect.left;
+
+        let closest = null;
+        let minDist = Infinity;
+        for (let pt of idxChartPoints) {
+          const dist = Math.abs(pt.x - mouseX);
+          if (dist < minDist) {
+            minDist = dist;
+            closest = pt;
+          }
+        }
+
+        if (closest && minDist < 35) {
+          idxTooltip.style.display = 'block';
+          idxTooltip.style.left = `${Math.min(rect.width - 240, Math.max(10, closest.x - 80))}px`;
+          idxTooltip.style.top = `${Math.max(10, closest.yAvg - 85)}px`;
+
+          const d = closest.data;
+          idxTooltip.innerHTML = `
+            <div style="font-weight: 700; margin-bottom: 4px; color: var(--primary);">
+              Запис #${d.index}
+            </div>
+            <div style="font-size: 11px; color: #94a3b8; margin-bottom: 4px;">🕒 ${d.time}</div>
+            <div>🌡️ Середня T: <b>${d.t_avg}°C</b></div>
+            <div style="font-size: 11px; opacity: 0.85;">
+              <span style="color: #38bdf8;">Min: ${d.t_min}°C</span> &nbsp;|&nbsp;
+              <span style="color: #ef4444;">Max: ${d.t_max}°C</span>
+            </div>
+          `;
+        } else {
+          idxTooltip.style.display = 'none';
+        }
+      });
+
+      idxCanvas.addEventListener('mouseleave', () => {
+        idxTooltip.style.display = 'none';
+      });
+    }
+
+    function setupEventListeners() {
+      // Верхній графік
+      document.getElementById('chart-sensor-select').addEventListener('change', (e) => {
+        selectSensor(e.target.value);
+      });
+
+      document.getElementById('chart-mode-select').addEventListener('change', (e) => {
+        currentChartMode = e.target.value;
+        drawChart();
+      });
+
+      document.getElementById('chart-metric-select').addEventListener('change', (e) => {
+        currentMetric = e.target.value;
+        drawChart();
+      });
+
+      document.getElementById('btn-zoom-all').onclick = () => { currentZoomDays = null; drawChart(); };
+      document.getElementById('btn-zoom-30').onclick = () => { currentZoomDays = 30; drawChart(); };
+      document.getElementById('btn-zoom-7').onclick = () => { currentZoomDays = 7; drawChart(); };
+
+      // Таблиця
+      document.getElementById('table-search').addEventListener('input', filterTable);
+      document.getElementById('table-sensor-select').addEventListener('change', (e) => {
+        selectSensor(e.target.value);
+      });
+
+      document.getElementById('table-page-size').addEventListener('change', (e) => {
+        pageSize = Number(e.target.value);
+        currentPage = 1;
+        renderTablePage();
+      });
+
+      document.getElementById('btn-first').onclick = () => { currentPage = 1; renderTablePage(); };
+      document.getElementById('btn-prev').onclick = () => { if (currentPage > 1) { currentPage--; renderTablePage(); } };
+      document.getElementById('btn-next').onclick = () => { currentPage++; renderTablePage(); };
+      document.getElementById('btn-last').onclick = () => {
+        currentPage = Math.ceil(tableFilteredRows.length / pageSize);
+        renderTablePage();
+      };
+
+      // Експорт у CSV
+      document.getElementById('btn-export-csv').onclick = exportFilteredCSV;
+    }
+
+    function exportFilteredCSV() {
+      if (!tableFilteredRows.length) return alert('Немає записів для експорту.');
+      const headers = ['record_index', 'sensor_mac', 'sensor_folder', 'record_hour', 'temp_min', 'temp_max', 'hum_min', 'hum_max', 'datetime_saved'];
+      const csvLines = [headers.join(',')];
+
+      tableFilteredRows.forEach(r => {
+        const s = APP_DATA.sensors[r[0]];
+        csvLines.push([
+          r[1],
+          `"${s.mac}"`,
+          `"${s.folder}"`,
+          `"${r[2]}"`,
+          r[3],
+          r[4],
+          r[5],
+          r[6],
+          `"${r[7]}"`
+        ].join(','));
+      });
+
+      const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.setAttribute('href', url);
+      link.setAttribute('download', `sensors_export_${Date.now()}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Interactive Sensor Data Dashboard</title>
+  <style>
+    :root {
+      --bg: #090d16;
+      --card-bg: rgba(22, 30, 46, 0.75);
+      --card-border: rgba(255, 255, 255, 0.08);
+      --card-hover: rgba(30, 41, 64, 0.85);
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --primary: #38bdf8;
+      --primary-glow: rgba(56, 189, 248, 0.25);
+      --accent-temp: #f97316;
+      --accent-hum: #06b6d4;
+      --success: #10b981;
+      --warning: #f59e0b;
+      --danger: #ef4444;
+      --purple: #a855f7;
+      --font: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    [data-theme="light"] {
+      --bg: #f8fafc;
+      --card-bg: rgba(255, 255, 255, 0.9);
+      --card-border: rgba(0, 0, 0, 0.08);
+      --card-hover: rgba(241, 245, 249, 0.95);
+      --text: #0f172a;
+      --text-muted: #64748b;
+      --primary: #0284c7;
+      --primary-glow: rgba(2, 132, 199, 0.15);
+      --accent-temp: #ea580c;
+      --accent-hum: #0891b2;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+      padding: 24px;
+      min-height: 100vh;
+      transition: background 0.25s, color 0.25s;
+    }
+
+    .container {
+      max-width: 1440px;
+      margin: 0 auto;
+    }
+
+    /* HEADER */
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 16px;
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--card-border);
+    }
+
+    .header-title h1 {
+      font-size: 24px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .header-title h1 .badge {
+      font-size: 12px;
+      padding: 3px 8px;
+      border-radius: 12px;
+      background: var(--primary-glow);
+      color: var(--primary);
+      border: 1px solid var(--primary);
+    }
+
+    .header-title p {
+      color: var(--text-muted);
+      font-size: 14px;
+      margin-top: 4px;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .btn {
+      background: var(--card-bg);
+      color: var(--text);
+      border: 1px solid var(--card-border);
+      padding: 8px 14px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 500;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.2s;
+    }
+
+    .btn:hover {
+      background: var(--card-hover);
+      border-color: var(--primary);
+    }
+
+    .btn-primary {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+    .btn-primary:hover {
+      opacity: 0.9;
+    }
+
+    /* KPI CARDS */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .kpi-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      backdrop-filter: blur(12px);
+      border-radius: 12px;
+      padding: 16px 20px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .kpi-card::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 4px;
+      height: 100%;
+      background: var(--card-accent, var(--primary));
+    }
+
+    .kpi-title {
+      font-size: 12px;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: var(--text-muted);
+      margin-bottom: 6px;
+    }
+
+    .kpi-val {
+      font-size: 26px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .kpi-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+      margin-top: 4px;
+    }
+
+    /* SENSORS LIST */
+    .section-title {
+      font-size: 18px;
+      font-weight: 600;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .sensors-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+
+    .sensor-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 18px;
+      cursor: pointer;
+      transition: all 0.2s ease;
+      position: relative;
+    }
+
+    .sensor-card:hover, .sensor-card.active {
+      border-color: var(--primary);
+      box-shadow: 0 0 16px var(--primary-glow);
+    }
+
+    .sensor-card.active::after {
+      content: '✓ Обрано';
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      font-size: 11px;
+      font-weight: 600;
+      background: var(--primary);
+      color: #fff;
+      padding: 2px 8px;
+      border-radius: 10px;
+    }
+
+    .sensor-header {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+
+    .sensor-mac {
+      font-family: monospace;
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--primary);
+    }
+
+    .sensor-name {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .status-pill {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 12px;
+    }
+
+    .status-normal { background: rgba(16, 185, 129, 0.15); color: var(--success); border: 1px solid var(--success); }
+    .status-warning_offline { background: rgba(245, 158, 11, 0.15); color: var(--warning); border: 1px solid var(--warning); }
+    .status-warning_time { background: rgba(168, 85, 247, 0.15); color: var(--purple); border: 1px solid var(--purple); }
+
+    .sensor-metrics {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px;
+      margin: 12px 0;
+      background: rgba(0, 0, 0, 0.15);
+      padding: 10px;
+      border-radius: 8px;
+    }
+
+    .sm-item {
+      font-size: 12px;
+    }
+    .sm-label { color: var(--text-muted); }
+    .sm-val { font-weight: 600; font-size: 14px; }
+
+    .sensor-note {
+      font-size: 11px;
+      color: var(--text-muted);
+      border-top: 1px dashed var(--card-border);
+      padding-top: 8px;
+      margin-top: 8px;
+      line-height: 1.4;
+    }
+
+    /* CHARTS CONTAINER */
+    .chart-box {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 24px;
+    }
+
+    .chart-controls {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .filter-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .select, input[type="text"] {
+      background: var(--card-bg);
+      color: var(--text);
+      border: 1px solid var(--card-border);
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      outline: none;
+    }
+
+    .select:focus, input[type="text"]:focus {
+      border-color: var(--primary);
+    }
+
+    .canvas-wrapper {
+      position: relative;
+      width: 100%;
+      height: 380px;
+    }
+
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: crosshair;
+    }
+
+    .chart-tooltip {
+      position: absolute;
+      pointer-events: none;
+      background: rgba(15, 23, 42, 0.95);
+      color: #fff;
+      padding: 8px 12px;
+      border-radius: 6px;
+      font-size: 12px;
+      border: 1px solid var(--card-border);
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+      display: none;
+      z-index: 100;
+      white-space: nowrap;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 16px;
+      font-size: 12px;
+      margin-top: 12px;
+      color: var(--text-muted);
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .legend-color {
+      width: 12px;
+      height: 12px;
+      border-radius: 3px;
+    }
+
+    /* TABLE SECTION */
+    .table-box {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 20px;
+      overflow: hidden;
+      margin-bottom: 24px;
+    }
+
+    .table-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+
+    .table-wrapper {
+      overflow-x: auto;
+      max-height: 520px;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      text-align: left;
+    }
+
+    th {
+      background: rgba(0, 0, 0, 0.2);
+      color: var(--text-muted);
+      padding: 10px 12px;
+      font-weight: 600;
+      cursor: pointer;
+      user-select: none;
+      position: sticky;
+      top: 0;
+      z-index: 2;
+    }
+
+    th:hover {
+      color: var(--primary);
+    }
+
+    td {
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--card-border);
+    }
+
+    tr:hover td {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    .pagination {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 16px;
+      font-size: 13px;
+      color: var(--text-muted);
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .pagination-btns {
+      display: flex;
+      gap: 6px;
+    }
+
+    .badge-pill {
+      display: inline-block;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-family: monospace;
+    }
+
+    .badge-temp {
+      background: rgba(249, 115, 22, 0.15);
+      color: var(--accent-temp);
+    }
+    .badge-hum {
+      background: rgba(6, 182, 212, 0.15);
+      color: var(--accent-hum);
+    }
+
+    .gap-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      background: rgba(239, 68, 68, 0.15);
+      color: #ef4444;
+      border: 1px solid #ef4444;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-weight: 600;
+      font-size: 11px;
+    }
+
+    @media (max-width: 768px) {
+      body { padding: 12px; }
+      .header-title h1 { font-size: 20px; }
+      .kpi-grid { grid-template-columns: 1fr; }
+      .sensors-grid { grid-template-columns: 1fr; }
+      .canvas-wrapper { height: 280px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="header-title">
+        <h1>
+          <span>🌡️ Interactive Sensor Data Dashboard</span>
+          <span class="badge">Автономний дашборд</span>
+        </h1>
+        <p>Аналітика температури та вологості на основі локальних CSV-файлів • Оновлено: 2026-11-23 10:37:50</p>
+      </div>
+      <div class="header-actions">
+        <button class="btn" id="btn-theme" title="Змінити тему оформлення">🌓 Тема</button>
+        <button class="btn" id="btn-export-csv" title="Експортувати відфільтровані дані у CSV">💾 Експорт CSV</button>
+        <button class="btn btn-primary" onclick="window.print()">🖨️ Друк / PDF</button>
+      </div>
+    </header>
+
+    <!-- KPI CARDS -->
+    <div class="kpi-grid">
+      <div class="kpi-card" style="--card-accent: var(--primary)">
+        <div class="kpi-title">Всього вимірів у базі</div>
+        <div class="kpi-val">32,859</div>
+        <div class="kpi-sub">Зафіксовано по 3 датчиках</div>
+      </div>
+      <div class="kpi-card" style="--card-accent: var(--success)">
+        <div class="kpi-title">Підключені детектори</div>
+        <div class="kpi-val">3 датчики</div>
+        <div class="kpi-sub">2 активних, 1 офлайн</div>
+      </div>
+      <div class="kpi-card" style="--card-accent: var(--accent-temp)">
+        <div class="kpi-title">Температурний діапазон</div>
+        <div class="kpi-val">-9.1°C ... 41.3°C</div>
+        <div class="kpi-sub">Екстремуми по всіх приладах</div>
+      </div>
+      <div class="kpi-card" style="--card-accent: var(--accent-hum)">
+        <div class="kpi-title">Діапазон вологості</div>
+        <div class="kpi-val">24% ... 99%</div>
+        <div class="kpi-sub">Вологість у приміщеннях</div>
+      </div>
+    </div>
+
+    <!-- SENSORS LIST -->
+    <div class="section-title">
+      <span>📡 Стан та характеристики датчиків</span>
+      <span style="font-size: 13px; font-weight: normal; color: var(--text-muted);">(клікніть для фільтрації)</span>
+    </div>
+    <div class="sensors-grid" id="sensors-container">
+      <!-- Sensor cards rendered dynamically -->
+    </div>
+
+    <!-- MAIN CHARTS (TIME SERIES З ТОЧНОЮ ЧАСОВОЮ ШКАЛОЮ) -->
+    <div class="chart-box">
+      <div class="chart-controls">
+        <div class="filter-group">
+          <label style="font-size: 13px; font-weight: 600;">Датчик:</label>
+          <select id="chart-sensor-select" class="select">
+            <option value="all">Усі датчики (сумарно)</option>
+          </select>
+
+          <label style="font-size: 13px; font-weight: 600; margin-left: 8px;">Режим:</label>
+          <select id="chart-mode-select" class="select">
+            <option value="daily">Середньодобові агрегати (плавний огляд)</option>
+            <option value="hourly">Погодинні виміри (детальний графік)</option>
+          </select>
+
+          <label style="font-size: 13px; font-weight: 600; margin-left: 8px;">Параметр:</label>
+          <select id="chart-metric-select" class="select">
+            <option value="both">Температура (°C) та Вологість (%)</option>
+            <option value="temp">Тільки Температура (°C)</option>
+            <option value="hum">Тільки Вологість (%)</option>
+          </select>
+        </div>
+
+        <div class="filter-group">
+          <button class="btn" id="btn-zoom-all">Весь час</button>
+          <button class="btn" id="btn-zoom-30">Останні 30 днів</button>
+          <button class="btn" id="btn-zoom-7">Останній тиждень</button>
+        </div>
+      </div>
+
+      <div id="time-chart-info" style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px; padding: 10px 14px; background: rgba(0,0,0,0.18); border-radius: 8px; border: 1px solid var(--card-border); line-height: 1.6;">
+        <!-- Інформація про часову шкалу та пропуски -->
+      </div>
+
+      <div class="canvas-wrapper">
+        <canvas id="mainChart"></canvas>
+        <div id="chartTooltip" class="chart-tooltip"></div>
+      </div>
+
+      <div class="legend">
+        <div class="legend-item" id="leg-temp"><span class="legend-color" style="background: var(--accent-temp)"></span> Температура (°C Середня)</div>
+        <div class="legend-item" id="leg-hum"><span class="legend-color" style="background: var(--accent-hum)"></span> Вологість (% Середня)</div>
+        <div class="legend-item"><span class="legend-color" style="background: rgba(239, 68, 68, 0.3); border: 1px dashed #ef4444;"></span> Часовий розрив (пропуск даних)</div>
+        <div class="legend-item" style="margin-left: auto; cursor: default;">Ось X: числовий календарний час (без стиснення) • Наведіть для деталей</div>
+      </div>
+    </div>
+
+    <!-- TABLE -->
+    <div class="table-box">
+      <div class="table-top">
+        <div class="filter-group">
+          <input type="text" id="table-search" placeholder="🔍 Пошук за датою, індексом чи значеннями..." style="width: 300px;">
+          <select id="table-sensor-select" class="select">
+            <option value="all">Всі датчики</option>
+          </select>
+        </div>
+        <div class="filter-group">
+          <label style="font-size: 13px; color: var(--text-muted);">Рядків на сторінці:</label>
+          <select id="table-page-size" class="select">
+            <option value="15">15</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+            <option value="500">500</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="table-wrapper">
+        <table id="dataTable">
+          <thead>
+            <tr>
+              <th data-col="index">№ (record_index) ⬍</th>
+              <th data-col="sensor">Датчик (MAC) ⬍</th>
+              <th data-col="time">Час виміру (record_hour) ⬍</th>
+              <th data-col="t_min">T min (°C) ⬍</th>
+              <th data-col="t_max">T max (°C) ⬍</th>
+              <th data-col="h_min">Вол. min (%) ⬍</th>
+              <th data-col="h_max">Вол. max (%) ⬍</th>
+              <th data-col="saved">Збережено (datetime_saved) ⬍</th>
+            </tr>
+          </thead>
+          <tbody id="tableBody">
+            <!-- Table rows populated dynamically -->
+          </tbody>
+        </table>
+      </div>
+
+      <div class="pagination">
+        <div id="pagination-info">Показано 0 із 0 записів</div>
+        <div class="pagination-btns">
+          <button class="btn" id="btn-first">« Перша</button>
+          <button class="btn" id="btn-prev">‹ Назад</button>
+          <span id="page-indicator" style="padding: 6px 12px; font-weight: 600;">1 / 1</span>
+          <button class="btn" id="btn-next">Вперед ›</button>
+          <button class="btn" id="btn-last">Остання »</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- TEMPERATURE VS RECORD INDEX CHART (ЗНИЗУ ДАШБОРДУ) -->
+    <div class="chart-box">
+      <div class="chart-controls">
+        <div class="filter-group">
+          <span style="font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 8px;">
+            📉 Графік температури від номера запису (record_index)
+          </span>
+        </div>
+
+        <div class="filter-group">
+          <label style="font-size: 13px; font-weight: 600;">Вибір датчика:</label>
+          <select id="idx-sensor-select" class="select"></select>
+
+          <label style="font-size: 13px; font-weight: 600; margin-left: 8px;">Відображення:</label>
+          <select id="idx-line-mode" class="select">
+            <option value="all">Середня, Min та Max</option>
+            <option value="avg">Лише Середня температура</option>
+            <option value="minmax">Лише Min та Max</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="idx-sensor-info" style="font-size: 12px; color: var(--text-muted); margin-bottom: 12px; padding: 10px 14px; background: rgba(0,0,0,0.18); border-radius: 8px; border: 1px solid var(--card-border); line-height: 1.6;">
+        <!-- Динамічна інформація про вибраний датчик та пропуски -->
+      </div>
+
+      <div class="canvas-wrapper">
+        <canvas id="indexChart"></canvas>
+        <div id="indexTooltip" class="chart-tooltip"></div>
+      </div>
+
+      <div class="legend">
+        <div class="legend-item"><span class="legend-color" style="background: var(--accent-temp)"></span> T середня (°C)</div>
+        <div class="legend-item"><span class="legend-color" style="background: #ef4444"></span> T max (°C)</div>
+        <div class="legend-item"><span class="legend-color" style="background: #38bdf8"></span> T min (°C)</div>
+        <div class="legend-item"><span class="legend-color" style="background: rgba(239, 68, 68, 0.3); border: 1px dashed #ef4444;"></span> Пропуск у нумерації записів (gap)</div>
+        <div class="legend-item" style="margin-left: auto; cursor: default;">Ось X: числовий масштаб record_index • Ось Y: Температура (°C)</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Вбудовані сирі дані без жодних зовнішніх запитів
+    
