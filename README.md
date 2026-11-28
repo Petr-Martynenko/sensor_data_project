@@ -69,7 +69,7 @@ sensor_data_project/
 
 | Стовпець | Тип | Опис | Приклад |
 |---|---|---|---|
-| `mac_address` | String | Канонічний MAC-адрес датчика | `A4:C1:38:XX:XX:XX` |
+| `mac_address` | String | Канонічний MAC-адрес датчика | `A4_C1_38_XX_XX_XX` |
 | `record_index` | Integer | Порядковий номер запису в пам'яті | `1042` |
 | `record_hour` | String | Дата та час вимірювання (`YYYY-MM-DD HH:MM:SS`) | `2026-11-24 14:00:00` |
 | `temperature_min` | Float | Мінімальна температура за годину (°C) | `21.4` |
