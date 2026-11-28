@@ -7,7 +7,7 @@
 ## 📌 Зміст
 1. [Про проєкт](#-про-проєкт)
 2. [Архітектура та структура каталогів](#-архітектура-та-структура-каталогів)
-3. [Вимоги та встановлення](#-вимоги-та-встановлення)
+3. [Вимоги](#-вимоги)
 4. [Формат даних](#-формат-даних)
 5. [Основні робочі процеси (Workflow)](#-основні-робочі-процеси-workflow)
    - [1. Автоматичний збір даних через BLE](#1-автоматичний-збір-даних-через-ble)
@@ -47,7 +47,6 @@ sensor_data_project/
 ├── update_summary_sensor_data.py        # Дедуплікація, злиття та контроль конфліктів
 ├── generate_report.py                   # Генератор аналітичних звітів
 ├── generate_dashboard.py                # Генератор єдиного файлу інтерактивного дашборду
-├── requirements.txt                     # Зовнішні залежності Python
 ├── AGENTS.md                            # Правила та специфікації обробки даних
 ├── README.md                            # Документація проєкту
 └── .gitignore                           # Виключення персональних та конфіденційних даних
@@ -57,11 +56,12 @@ sensor_data_project/
 
 ---
 
-## 🛠 Вимоги та встановлення
+## 🛠 Вимоги
 
 ### Системні вимоги:
 - Операційна система: **Linux** (підтримується бібліотека BlueZ), macOS або Windows з підтримкою BLE.
 - **Python 3.9+**.
+- Бібліотеки Python: `bleak`, `tqdm` (встановлення: `pip install bleak tqdm`).
 
 ## 📊 Формат даних
 
@@ -76,7 +76,7 @@ sensor_data_project/
 | `temperature_max` | Float | Максимальна температура за годину (°C) | `22.1` |
 | `humidity_min` | Integer | Мінімальна вологість за годину (%) | `48` |
 | `humidity_max` | Integer | Максимальна вологість за годину (%) | `52` |
-| `read_time` | String | Дата та час зчитування запису | `2026-11-24 15:30:12` |
+| `datetime_saved` | String | Дата та час зчитування запису | `2026-11-24 15:30:12` |
 
 ---
 
@@ -96,7 +96,7 @@ python sensor_data_logger_v5.py --scan-timeout 30
 `automatically_collected_sensor_data/<МАС>/<YYYY-MM-DD-HHMMSS>-<МАС>.csv`
 
 ### 2. Конвертація сторонніх вивантажень
-Якщо дані були збережені вручну через веб-інтерфейс (Telink Flasher / pvvx):
+Якщо дані були збережені вручну через веб-інтерфейс (Telink Flasher / pvvx), скрипт конвертує їх:
 
 ```bash
 python convert_pvvx_to_summary.py manually_collected_sensor_data/raw_export.csv manually_collected_sensor_data/2026-11-24-AA_BB_CC_DD_EE_FF.csv AA:BB:CC:DD:EE:FF 0
