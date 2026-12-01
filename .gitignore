@@ -28,6 +28,7 @@ venv/
 ENV/
 
 # Sensitive sensor data and archives (MAC-addresses, timestamps, measurements)
+sensor_aliases.json
 automatically_collected_sensor_data/*
 !automatically_collected_sensor_data/.gitkeep
 

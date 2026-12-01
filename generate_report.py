@@ -13,8 +13,10 @@ generate_report.py
     - работает только с файлами в папке проекта
 """
 
+import argparse
 import csv
 import glob
+import json
 import os
 import sys
 from datetime import datetime
@@ -25,6 +27,7 @@ AUTO_DATA_DIR = PROJECT_DIR / 'automatically_collected_sensor_data'
 MANUAL_DATA_DIR = PROJECT_DIR / 'manually_collected_sensor_data'
 SUMMARY_DATA_DIR = PROJECT_DIR / 'summary_sensor_data'
 REPORTS_ARCHIVE_DIR = PROJECT_DIR / 'reports_archive'
+SENSOR_ALIASES_FILE = PROJECT_DIR / 'sensor_aliases.json'
 
 
 def normalize_mac(mac: str) -> str:
@@ -35,6 +38,36 @@ def normalize_mac(mac: str) -> str:
 def get_clean_mac(mac: str) -> str:
     """Возвращает безопасный для файловой системы вид MAC-адреса: AA_BB_CC_DD_EE_FF."""
     return normalize_mac(mac).replace(':', '_')
+
+
+def load_sensor_aliases(cli_aliases=None) -> dict:
+    """Загружает пользовательские дополнения (метки) для MAC-адресов из локального файла и аргументов CLI."""
+    aliases = {}
+    if SENSOR_ALIASES_FILE.exists():
+        try:
+            with open(SENSOR_ALIASES_FILE, mode='r', encoding='utf-8') as f:
+                data = json.load(f)
+            if isinstance(data, dict):
+                for mac, label in data.items():
+                    if isinstance(label, str) and label.strip():
+                        aliases[normalize_mac(mac)] = label.strip()
+        except Exception as e:
+            print(f"Предупреждение: не удалось прочитать {SENSOR_ALIASES_FILE}: {e}", file=sys.stderr)
+
+    for item in (cli_aliases or []):
+        if '=' in item:
+            mac, label = item.split('=', 1)
+            if label.strip():
+                aliases[normalize_mac(mac)] = label.strip()
+    return aliases
+
+
+def format_mac_display(canon_mac: str, aliases: dict) -> str:
+    """Форматирует отображение MAC-адреса с необязательным дополнением в скобках."""
+    label = aliases.get(canon_mac)
+    if label:
+        return f"`{canon_mac}` ({label})"
+    return f"`{canon_mac}`"
 
 
 def analyze_sensor(clean_mac: str, now_dt: datetime):
@@ -309,8 +342,9 @@ def analyze_sensor(clean_mac: str, now_dt: datetime):
     }
 
 
-def generate_report():
+def generate_report(cli_aliases=None):
     REPORTS_ARCHIVE_DIR.mkdir(parents=True, exist_ok=True)
+    aliases = load_sensor_aliases(cli_aliases)
     now_dt = datetime.now()
     timestamp_str = now_dt.strftime('%Y-%m-%d-%H%M%S')
     report_filename = f"{timestamp_str}_report.md"
@@ -349,6 +383,7 @@ def generate_report():
 
     for da in device_analyses:
         mac = da['canon_mac']
+        mac_display = format_mac_display(mac, aliases)
         cnt = da['total_records']
         last_dt = da['last_record']['record_hour'] if da['last_record'] else "невідомо"
         
@@ -364,7 +399,7 @@ def generate_report():
             for p in da['problems']
         )
         status_text = "Требует внимания" if has_critical else "Штатно"
-        lines.append(f"| `{mac}` | {cnt} | {last_dt} | {t_range} | {h_range} | **{status_text}** |")
+        lines.append(f"| {mac_display} | {cnt} | {last_dt} | {t_range} | {h_range} | **{status_text}** |")
 
     lines.append("")
     lines.append("---")
@@ -376,8 +411,9 @@ def generate_report():
 
     for idx, da in enumerate(device_analyses, 1):
         mac = da['canon_mac']
+        mac_display = format_mac_display(mac, aliases)
         clean_mac = da['clean_mac']
-        lines.append(f"### {idx}. Датчик `{mac}` (`{clean_mac}`)")
+        lines.append(f"### {idx}. Датчик {mac_display} (`{clean_mac}`)")
         lines.append("")
         
         lines.append("#### Последние собранные данные")
@@ -432,7 +468,8 @@ def generate_report():
     lines.append("")
     for idx, da in enumerate(device_analyses, 1):
         mac = da['canon_mac']
-        lines.append(f"### {idx}. Датчик `{mac}`:")
+        mac_display = format_mac_display(mac, aliases)
+        lines.append(f"### {idx}. Датчик {mac_display}:")
         recs = []
         for p in da['problems']:
             if "Пропущены номера записей" in p or "Крупный календарный разрыв" in p:
@@ -461,4 +498,12 @@ def generate_report():
 
 
 if __name__ == '__main__':
-    generate_report()
+    parser = argparse.ArgumentParser(description="Генерация отчета по данным датчиков.")
+    parser.add_argument(
+        "--alias",
+        action="append",
+        default=[],
+        help="Дополнение к MAC-адресу в формате MAC=метка (можно указывать несколько раз)."
+    )
+    args = parser.parse_args()
+    generate_report(cli_aliases=args.alias)
