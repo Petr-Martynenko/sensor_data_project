@@ -45,7 +45,8 @@ sensor_data_project/
 ├── dashboard_template_html.txt          # HTML-каркас дашборду
 ├── dashboard_template_js.txt            # JS-рушій та інтерактивні компоненти візуалізації
 ├── docs/                                # Документація та ілюстрації
-│   └── screenshot.png
+│   ├── screenshot.png
+│   └── WINDOWS10_GUIDE.md               # Інструкція із запуску на Windows 10
 ├── sensor_data_logger_v5.py             # Скрипт BLE-підключення та вивантаження логів
 ├── convert_pvvx_to_summary.py           # Конвертер сирих вивантажень Telink Flasher
 ├── update_summary_sensor_data.py        # Дедуплікація, злиття та контроль конфліктів
@@ -66,6 +67,8 @@ sensor_data_project/
 - Операційна система: **Linux** (підтримується бібліотека BlueZ), macOS або Windows з підтримкою BLE.
 - **Python 3.9+**.
 - Бібліотеки Python: `bleak`, `tqdm` (встановлення: `pip install bleak tqdm`).
+
+> **Для Windows 10:** дивіться покрокову [інструкцію із встановлення та запуску на Windows 10](docs/WINDOWS10_GUIDE.md).
 
 ## 📊 Формат даних
 
